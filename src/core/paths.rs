@@ -34,6 +34,16 @@ pub(crate) fn app_cache_dir() -> Option<PathBuf> {
   app_dir(XDG_CACHE_HOME_ENV, &FALLBACK_CACHE_DIR)
 }
 
+/// [`app_cache_dir`] without the test root, for the opt-in live tests' login.
+#[cfg(all(test, feature = "spotify-session"))]
+pub(crate) fn real_app_cache_dir() -> Option<PathBuf> {
+  app_dir_from(
+    std::env::var_os(XDG_CACHE_HOME_ENV),
+    dirs::home_dir(),
+    &FALLBACK_CACHE_DIR,
+  )
+}
+
 /// Resolve spotatui's app state directory.
 ///
 /// Uses `$XDG_STATE_HOME/spotatui` when XDG_STATE_HOME is set to an absolute

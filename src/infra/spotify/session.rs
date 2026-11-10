@@ -213,7 +213,11 @@ fn may_connect(last_failure: Option<Instant>, now: Instant) -> bool {
 
 /// Connects with `credentials`, or with the cached login when `None`.
 async fn connect(credentials: Option<Credentials>) -> Result<Connected> {
+  // Only the ignored live tests get here in a test build; they use the real login.
+  #[cfg(not(test))]
   let cache_path = get_default_cache_path();
+  #[cfg(test)]
+  let cache_path = crate::core::paths::real_app_cache_dir().map(|d| d.join("streaming_cache"));
   if let Some(path) = cache_path.as_ref() {
     crate::core::paths::ensure_private_dir(path)?;
   }
