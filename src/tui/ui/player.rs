@@ -731,6 +731,45 @@ pub(crate) fn playbar_progress_line(app: &App, playbar_area: Rect) -> Option<Pla
   })
 }
 
+/// A braille gauge icon holds two dot columns per cell, so `LineGauge` steps two dots at a
+/// time; light the left column of the next cell once progress passes its middle.
+fn draw_gauge_half_cell(
+  buf: &mut ratatui::buffer::Buffer,
+  area: Rect,
+  label: &str,
+  ratio: f64,
+  app: &App,
+) {
+  let Some(half) = braille_left_column(&app.user_config.behavior.gauge_filled_icon) else {
+    return;
+  };
+  // LineGauge's own geometry: the line starts one column after the label.
+  let label_width = (UnicodeWidthStr::width(label) as u16).min(area.width);
+  let start = area.x + label_width + 1;
+  if start >= area.right() {
+    return;
+  }
+  let cells = f64::from(area.right() - start) * ratio;
+  let end = start + cells.floor() as u16;
+  if end < area.right() && cells.fract() >= 0.5 {
+    let mut style = Style::default().fg(app.user_config.theme.playbar_progress.into());
+    if app.user_config.behavior.enable_text_emphasis {
+      style = style.add_modifier(Modifier::ITALIC | Modifier::BOLD);
+    }
+    buf[(end, area.y)].set_char(half).set_style(style);
+  }
+}
+
+/// The left dot column (dots 1, 2, 3, 7) of a single braille `icon`.
+fn braille_left_column(icon: &str) -> Option<char> {
+  let mut chars = icon.chars();
+  let (Some(c), None) = (chars.next(), chars.next()) else {
+    return None;
+  };
+  let dots = u32::from(c).checked_sub(0x2800).filter(|d| *d <= 0xFF)?;
+  char::from_u32(0x2800 | (dots & 0x47))
+}
+
 fn render_playbar_template(app: &App, source: bool, values: &[&str]) -> String {
   use crate::core::user_config::{FormatConfig, FORMAT_KEYS};
   static DEFAULTS: std::sync::OnceLock<FormatConfig> = std::sync::OnceLock::new();
@@ -1291,6 +1330,13 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
       Style::default().fg(app.user_config.theme.playbar_progress_text.into()),
     ));
   f.render_widget(song_progress, playbar_areas.progress_area);
+  draw_gauge_half_cell(
+    f.buffer_mut(),
+    playbar_areas.progress_area,
+    &song_progress_label,
+    perc,
+    app,
+  );
 
   // Paint the cover art into the slot `playbar_layout_areas` reserved — the
   // layout only carves out the space; without this the sources' playbar shows
@@ -1648,6 +1694,13 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
           Style::default().fg(app.user_config.theme.playbar_progress_text.into()),
         ));
       f.render_widget(song_progress, progress_area);
+      draw_gauge_half_cell(
+        f.buffer_mut(),
+        progress_area,
+        &song_progress_label,
+        perc,
+        app,
+      );
 
       // Draw "Like" animation (heart burst) if active
       if let Some(frame) = app.view.liked_song_animation_frame {
@@ -2018,6 +2071,24 @@ mod tests {
     });
     app.set_current_route_state(Some(ActiveBlock::PlayBar), Some(ActiveBlock::PlayBar));
     app
+  }
+
+  #[test]
+  fn a_braille_gauge_lights_half_a_cell_past_its_middle() {
+    assert_eq!(braille_left_column("⣿"), Some('⡇'));
+    assert_eq!(braille_left_column("━"), None);
+    assert_eq!(braille_left_column("⣿⣿"), None);
+
+    let mut app = App::default();
+    app.user_config.behavior.gauge_filled_icon = "⣿".to_string();
+    // "ab" plus the gap leaves 10 cells from column 3.
+    let area = Rect::new(0, 0, 13, 1);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    draw_gauge_half_cell(&mut buf, area, "ab", 0.35, &app);
+    assert_eq!(buf[(6, 0)].symbol(), "⡇");
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    draw_gauge_half_cell(&mut buf, area, "ab", 0.32, &app);
+    assert_eq!(buf[(6, 0)].symbol(), " ");
   }
 
   #[test]
