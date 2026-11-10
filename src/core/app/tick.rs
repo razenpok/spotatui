@@ -44,6 +44,18 @@ impl App {
     (self.last_tick_at.elapsed() <= STALE_TICK_AFTER).then_some(self.song_progress_ms)
   }
 
+  /// Whether librespot reported a position the driver advances the playbar from.
+  fn native_clock_drives_progress(&self) -> bool {
+    #[cfg(feature = "streaming")]
+    {
+      self.native_clock.is_some()
+    }
+    #[cfg(not(feature = "streaming"))]
+    {
+      false
+    }
+  }
+
   /// Poll [`REMOTE_SETTLE`] from now, after a Web API command.
   /// Its own deadline, so the regular and the track-end poll keep their timing.
   pub(crate) fn poll_playback_soon(&mut self) {
@@ -272,9 +284,9 @@ impl App {
       ..
     }) = &self.current_playback_context
     {
-      // When native streaming is active, skip API-based progress calculation
-      // The native player's PositionChanged events update song_progress_ms directly
-      if self.is_streaming_active {
+      // librespot's clock moves song_progress_ms in the driver; Soloist has none,
+      // so its reports are advanced here like a poll.
+      if self.is_streaming_active && self.native_clock_drives_progress() {
         let ms_since_poll = self
           .instant_since_last_current_playback_poll
           .elapsed()
@@ -610,6 +622,17 @@ mod tests {
       "{}",
       app.song_progress_ms
     );
+  }
+
+  #[test]
+  fn a_native_device_without_a_librespot_clock_advances_between_reports() {
+    // Soloist: our device, but no librespot position for the driver to move.
+    let (mut app, _rx) = app_playing_elsewhere(60_000, Duration::from_millis(1_000));
+    app.is_streaming_active = true;
+    app.song_progress_ms = 61_000;
+    app.user_config.behavior.keepawake_enabled = false;
+    app.update_on_tick(Duration::from_millis(250));
+    assert_eq!(app.song_progress_ms, 61_250);
   }
 
   #[cfg(feature = "streaming")]
