@@ -407,10 +407,6 @@ impl App {
 
     sort_playlist_track_matches(&mut matches, self.playlist_sort);
 
-    let track_ids = matches
-      .iter()
-      .filter_map(|(track, _)| track.id.clone())
-      .collect();
     let tracks: Vec<TrackInfo> = matches.iter().map(|(track, _)| track.clone()).collect();
     let positions: Vec<usize> = matches.into_iter().map(|(_, position)| position).collect();
 
@@ -421,7 +417,6 @@ impl App {
     self.view.track_table_index = 0;
     self.track_table.tracks = tracks;
     self.playlist_track_positions = Some(positions);
-    self.dispatch(IoEvent::CurrentUserSavedTracksContains(track_ids));
     true
   }
 
@@ -985,12 +980,8 @@ mod tests {
     assert!(app.pending_playlist_track_search.is_none());
     assert_eq!(app.track_table.tracks.len(), 2);
     assert_eq!(app.playlist_track_positions, Some(vec![8, 11]));
-    match rx.recv().unwrap() {
-      IoEvent::CurrentUserSavedTracksContains(track_ids) => {
-        assert_eq!(track_ids.len(), 2);
-      }
-      _ => panic!("unexpected event"),
-    }
+    // The playlist's liked state was looked up when its pages loaded.
+    assert!(rx.try_recv().is_err());
 
     app.pending_playlist_track_search = Some("none".to_string());
     assert!(app.apply_playlist_track_search_results(&playlist_id, "none".to_string(), vec![]));

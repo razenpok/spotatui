@@ -493,7 +493,7 @@ mod tests {
 
   #[test]
   fn playlist_search_filters_the_cached_rows_as_you_type() {
-    let (tx, _rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
     let playlist_id = PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
       .unwrap()
@@ -527,8 +527,12 @@ mod tests {
     app.view.input_context = InputContext::PlaylistTrackSearch;
     app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
 
+    // Loading the table looks up the liked state once.
+    assert!(rx.try_recv().is_ok());
+
     type_str(&mut app, "bo");
     assert_eq!(table_names(&app), vec!["Bohemian"]);
+    assert!(rx.try_recv().is_err(), "typing stays offline");
     assert_eq!(app.view.input_context, InputContext::PlaylistTrackSearch);
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
 

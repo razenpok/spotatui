@@ -1246,8 +1246,14 @@ async fn search_playlist_tracks_task(search: PlaylistTrackSearch, terms: Vec<Str
   }
 
   let match_count = matches.len();
+  // These rows may come from pages the table never loaded, so their liked state is unknown.
+  let track_ids = matches
+    .iter()
+    .filter_map(|(track, _)| track.id.clone())
+    .collect();
   let mut app = app.lock().await;
   if app.apply_playlist_track_search_results(&playlist_id, query.clone(), matches) {
+    app.dispatch(IoEvent::CurrentUserSavedTracksContains(track_ids));
     let scope = if capped {
       app
         .strings()
