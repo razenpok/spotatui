@@ -823,19 +823,13 @@ pub async fn play_previous(
         "The queue changed; reopen it to see it again",
       )
     })?;
-  let context = &state.context_uri;
-  if context.is_empty() {
-    return Err(api_error(
-      StatusCode::CONFLICT,
-      "Nothing to go back to: no context is playing",
-    ));
-  }
+  let context = replay_context(state, track);
   command(
     session,
     query,
     json!({
       "endpoint": "play",
-      "context": { "uri": context, "url": format!("context://{context}"), "metadata": {} },
+      "context": context,
       "play_origin": { "feature_identifier": "spotatui", "feature_version": env!("CARGO_PKG_VERSION") },
       "options": {
         "license": "premium",
@@ -845,6 +839,28 @@ pub async fn play_previous(
     }),
   )
   .await
+}
+
+/// The context to replay from the played `track`: the playing context, or,
+/// for a plain track list with no context, that track, the ones played after
+/// it, the current one and the upcoming ones.
+fn replay_context(state: &PlayerState, track: &ProvidedTrack) -> Value {
+  let context = &state.context_uri;
+  if !context.is_empty() {
+    return json!({ "uri": context, "url": format!("context://{context}"), "metadata": {} });
+  }
+  let played = state
+    .prev_tracks
+    .iter()
+    .skip_while(|played| played.uid != track.uid || played.uri != track.uri);
+  let current = state.track.as_ref();
+  let tracks: Vec<Value> = played
+    .chain(current)
+    .chain(&state.next_tracks)
+    .filter(|track| is_listed(track))
+    .map(|track| json!({ "uri": track.uri, "uid": track.uid }))
+    .collect();
+  json!({ "uri": "", "url": "", "metadata": {}, "pages": [{ "tracks": tracks }] })
 }
 
 pub enum QueueEdit {
@@ -940,6 +956,35 @@ pub async fn transfer(session: &SpotifySession, body: Option<&Value>) -> anyhow:
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_track_list_replays_from_the_played_track_through_the_upcoming_ones() {
+    let provided = |uri: &str| {
+      let mut track = ProvidedTrack::new();
+      track.uri = format!("spotify:track:{uri}");
+      track.uid = uri.to_string();
+      track
+    };
+    let mut state = PlayerState::new();
+    state.prev_tracks = vec![provided("a"), provided("b")];
+    state.track = MessageField::some(provided("c"));
+    state.next_tracks = vec![provided("d")];
+
+    let context = replay_context(&state, &state.prev_tracks[1].clone());
+    let uris: Vec<&str> = context["pages"][0]["tracks"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|track| track["uid"].as_str().unwrap())
+      .collect();
+    assert_eq!(uris, ["b", "c", "d"]);
+
+    state.context_uri = "spotify:playlist:p".to_string();
+    assert_eq!(
+      replay_context(&state, &state.prev_tracks[1].clone())["uri"],
+      "spotify:playlist:p"
+    );
+  }
 
   #[test]
   fn queued_rows_skip_unlisted_tracks_and_refuse_a_stale_uri() {
