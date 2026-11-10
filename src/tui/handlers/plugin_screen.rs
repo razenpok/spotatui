@@ -41,6 +41,7 @@ fn plugin_key_string(key: Key) -> String {
     Key::Alt(c) => format!("alt-{}", c),
     Key::AltArrow(arrow) => format!("alt-{}", arrow.name()),
     Key::AltShiftArrow(arrow) => format!("alt-shift-{}", arrow.name()),
+    Key::ShiftArrow(arrow) => format!("shift-{}", arrow.name()),
     Key::Enter => "enter".to_string(),
     Key::Tab => "tab".to_string(),
     Key::Esc => "esc".to_string(),

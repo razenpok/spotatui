@@ -13,10 +13,10 @@ pub fn handler(key: Key, app: &mut App) {
   match key {
     k if common_key_events::down_event(k, &app.user_config.keys) => move_selection(1, app),
     k if common_key_events::up_event(k, &app.user_config.keys) => move_selection(-1, app),
-    // Shift+J / Shift+K or Alt+Down / Alt+Up reorder the selected item
-    // (hardcoded per design, not rebindable).
-    Key::Char('J') | Key::AltArrow(Arrow::Down) => reorder(1, app),
-    Key::Char('K') | Key::AltArrow(Arrow::Up) => reorder(-1, app),
+    // Shift+J / Shift+K, Shift+Down / Shift+Up or Alt+Down / Alt+Up reorder
+    // the selected item (hardcoded per design, not rebindable).
+    Key::Char('J') | Key::AltArrow(Arrow::Down) | Key::ShiftArrow(Arrow::Down) => reorder(1, app),
+    Key::Char('K') | Key::AltArrow(Arrow::Up) | Key::ShiftArrow(Arrow::Up) => reorder(-1, app),
     k if common_key_events::high_event(k) => app.view.queue_selected_index = first_row(app),
     k if common_key_events::low_event(k) => app.view.queue_selected_index = last_row(app),
     k if k == app.user_config.keys.remove_from_queue => remove_selected(app),

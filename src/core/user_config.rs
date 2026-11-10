@@ -495,7 +495,10 @@ fn parse_key(key: String) -> Result<Key> {
   // Split on the first dash only: the key after a modifier may be '-' itself
   // ("ctrl--"). modifier_char rejects a longer suffix ("ctrl-a-b").
   let sections: Vec<&str> = key.splitn(2, '-').collect();
-  let is_modifier = matches!(sections[0].to_lowercase().as_str(), "ctrl" | "alt");
+  let is_modifier = matches!(
+    sections[0].to_lowercase().as_str(),
+    "ctrl" | "alt" | "shift"
+  );
 
   if sections.len() > 1 && !is_modifier {
     return Err(anyhow!(
@@ -510,6 +513,11 @@ fn parse_key(key: String) -> Result<Key> {
       Some(arrow_key) => Ok(arrow_key),
       None => Ok(Key::Alt(modifier_char(&key, &sections)?)),
     },
+    "shift" => sections
+      .get(1)
+      .and_then(|name| arrow_named(name))
+      .map(Key::ShiftArrow)
+      .ok_or_else(|| anyhow!("The key \"{}\" is unknown.", key)),
     "left" => Ok(Key::Left),
     "right" => Ok(Key::Right),
     "up" => Ok(Key::Up),
@@ -549,14 +557,18 @@ fn alt_arrow_key(rest: &str) -> Option<Key> {
     Some(name) => (true, name),
     None => (false, rest.as_str()),
   };
-  let arrow = [Arrow::Left, Arrow::Right, Arrow::Up, Arrow::Down]
-    .into_iter()
-    .find(|arrow| arrow.name() == name)?;
+  let arrow = arrow_named(name)?;
   Some(if shift {
     Key::AltShiftArrow(arrow)
   } else {
     Key::AltArrow(arrow)
   })
+}
+
+fn arrow_named(name: &str) -> Option<Arrow> {
+  [Arrow::Left, Arrow::Right, Arrow::Up, Arrow::Down]
+    .into_iter()
+    .find(|arrow| arrow.name() == name.to_lowercase())
 }
 
 /// Public version of parse_key for use in app.rs
@@ -573,6 +585,7 @@ pub fn key_to_config_string(key: &Key) -> String {
     Key::Alt(c) => format!("alt-{}", c),
     Key::AltArrow(arrow) => format!("alt-{}", arrow.name()),
     Key::AltShiftArrow(arrow) => format!("alt-shift-{}", arrow.name()),
+    Key::ShiftArrow(arrow) => format!("shift-{}", arrow.name()),
     Key::Enter => "enter".to_string(),
     Key::Esc => "esc".to_string(),
     Key::Backspace => "backspace".to_string(),
@@ -3437,6 +3450,7 @@ mod tests {
     for (text, key) in [
       ("alt-left", Key::AltArrow(Arrow::Left)),
       ("alt-shift-up", Key::AltShiftArrow(Arrow::Up)),
+      ("shift-down", Key::ShiftArrow(Arrow::Down)),
     ] {
       assert_eq!(parse_key(text.to_string()).unwrap(), key);
       assert_eq!(key_to_config_string(&key), text);

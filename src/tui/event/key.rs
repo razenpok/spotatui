@@ -109,7 +109,7 @@ impl From<event::KeyEvent> for Key {
   }
 }
 
-/// An arrow with Alt, or with Alt and Shift; any other modifier leaves it a plain arrow.
+/// An arrow with Alt, with Alt and Shift, or with Shift alone; any other modifier leaves it a plain arrow.
 fn alt_arrow(key_event: &event::KeyEvent) -> Option<Key> {
   let arrow = match key_event.code {
     event::KeyCode::Left => Arrow::Left,
@@ -119,6 +119,9 @@ fn alt_arrow(key_event: &event::KeyEvent) -> Option<Key> {
     _ => return None,
   };
   let modifiers = key_event.modifiers;
+  if modifiers == event::KeyModifiers::SHIFT {
+    return Some(Key::ShiftArrow(arrow));
+  }
   if modifiers.difference(event::KeyModifiers::SHIFT) != event::KeyModifiers::ALT {
     return None;
   }
@@ -176,6 +179,10 @@ mod tests {
     assert_eq!(
       arrow(event::KeyModifiers::ALT | event::KeyModifiers::CONTROL),
       Key::Left
+    );
+    assert_eq!(
+      arrow(event::KeyModifiers::SHIFT),
+      Key::ShiftArrow(Arrow::Left)
     );
   }
 

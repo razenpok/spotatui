@@ -770,7 +770,7 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::QueueTrack(_) => binding(|k| k.add_item_to_queue),
     Action::PlayQueueItem { .. } => literal(ENTER, "Queue"),
     Action::RemoveFromQueue { .. } => binding(|k| k.remove_from_queue),
-    Action::MoveQueueItem { .. } => literal("J / K, Alt+Up / Alt+Down", "Queue"),
+    Action::MoveQueueItem { .. } => literal("J / K, Shift+Up / Shift+Down", "Queue"),
     Action::ClearQueue => Unbound("the terminal queue removes one item at a time"),
     Action::RefreshQueue => Unbound("the terminal refreshes the queue by opening it"),
     Action::RefreshDevices => Unbound("the terminal fetches devices by opening the device picker"),

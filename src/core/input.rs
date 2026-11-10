@@ -75,6 +75,8 @@ pub enum Key {
   AltArrow(Arrow),
   /// An arrow key with Alt and Shift held
   AltShiftArrow(Arrow),
+  /// An arrow key with only Shift held
+  ShiftArrow(Arrow),
   Unknown,
 }
 
@@ -100,7 +102,7 @@ impl Arrow {
 impl Key {
   /// The same arrow without its modifiers, for a screen that has no use for them.
   pub fn plain_arrow(self) -> Option<Key> {
-    let (Key::AltArrow(arrow) | Key::AltShiftArrow(arrow)) = self else {
+    let (Key::AltArrow(arrow) | Key::AltShiftArrow(arrow) | Key::ShiftArrow(arrow)) = self else {
       return None;
     };
     Some(match arrow {
@@ -146,6 +148,7 @@ impl fmt::Display for Key {
       Key::Left | Key::Right | Key::Up | Key::Down => write!(f, "<{:?} Arrow Key>", self),
       Key::AltArrow(arrow) => write!(f, "<Alt+{:?} Arrow Key>", arrow),
       Key::AltShiftArrow(arrow) => write!(f, "<Alt+Shift+{:?} Arrow Key>", arrow),
+      Key::ShiftArrow(arrow) => write!(f, "<Shift+{:?} Arrow Key>", arrow),
       Key::Enter
       | Key::Tab
       | Key::Backspace

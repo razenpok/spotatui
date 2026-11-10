@@ -248,8 +248,16 @@ fn sync_viewport(app: &mut App, area: ratatui::layout::Rect) {
 /// ever get as far as the DJ handler". `Key::Ctrl('c')` stays at the call site,
 /// because it is an unconditional quit that predates any of this.
 fn dispatch_key(key: Key, app: &mut App) -> bool {
+  // Only the full-screen queue reads Shift+arrows and Alt+arrows (to move an
+  // item); elsewhere Shift+arrows are plain, and so are Alt+arrows off the panes.
+  let queue_screen = app.get_current_route().active_block == ActiveBlock::Queue;
   let key = match key.plain_arrow() {
-    Some(plain) if !handlers::pane_arrows_apply(app) => plain,
+    Some(plain)
+      if !queue_screen
+        && (matches!(key, Key::ShiftArrow(_)) || !handlers::pane_arrows_apply(app)) =>
+    {
+      plain
+    }
     _ => key,
   };
   let current_active_block = app.get_current_route().active_block;
@@ -1088,5 +1096,34 @@ mod tests {
     // A track outside the table leaves the cursor alone.
     follow_playing_track(&mut app, Some("0000000000000000000009".to_string()));
     assert_eq!(app.view.track_table_index, 1);
+  }
+
+  #[test]
+  fn shift_and_alt_arrows_reach_the_queue_screen_and_move_the_item() {
+    use crate::core::input::Arrow;
+    let mut app = app();
+    for name in ["a", "b", "c"] {
+      let id = format!("000000000000000000000{name}");
+      app.add_track_to_native_queue(crate::core::plugin_api::TrackInfo::from(
+        &crate::core::test_helpers::full_track(&id, name),
+      ));
+    }
+    app.push_navigation_stack(RouteId::Queue, ActiveBlock::Queue);
+    app.view.queue_selected_index = 1;
+    let names = |app: &App| -> Vec<String> {
+      app
+        .native_queue
+        .iter()
+        .map(|track| track.name.clone())
+        .collect()
+    };
+
+    dispatch_key(Key::ShiftArrow(Arrow::Down), &mut app);
+    assert_eq!(names(&app), ["b", "a", "c"]);
+    assert_eq!(app.view.queue_selected_index, 2);
+
+    dispatch_key(Key::AltArrow(Arrow::Up), &mut app);
+    assert_eq!(names(&app), ["a", "b", "c"]);
+    assert_eq!(app.view.queue_selected_index, 1);
   }
 }
