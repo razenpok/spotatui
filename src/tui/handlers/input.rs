@@ -652,9 +652,9 @@ mod tests {
   }
 
   #[test]
-  fn saved_track_search_without_a_complete_cache_leaves_the_table_alone() {
+  fn saved_track_search_filters_before_the_cache_completes() {
     let (mut app, rx) = app_with_liked_songs_cache(&["0000000000000000000001"]);
-    // The table still has a page to fetch, so the cache cannot answer yet.
+    // A page still follows; the loaded rows answer meanwhile.
     app.saved_tracks_mut().pages[0].next = Some("next".to_string());
     app.view.input_context = InputContext::SavedTrackSearch;
     app.view.input = str_to_vec_char("Track 0");
@@ -663,8 +663,8 @@ mod tests {
 
     handler(Key::Enter, &mut app);
 
-    assert!(!app.is_saved_track_filter_active());
-    assert_eq!(app.track_table.tracks.len(), 1);
+    assert!(app.is_saved_track_filter_active());
+    assert_eq!(table_names(&app), vec!["Track 0"]);
     assert!(rx.try_recv().is_err());
   }
 

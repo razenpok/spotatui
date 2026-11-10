@@ -459,7 +459,11 @@ impl App {
   }
 
   pub fn set_saved_tracks_to_table_continuous(&mut self) {
-    if self.active_saved_track_filter.is_some() {
+    // A page that lands under a filter widens its matches instead of replacing them.
+    if let Some(query) = self.active_saved_track_filter.clone() {
+      let cursor = self.view.track_table_index;
+      self.try_search_saved_tracks_from_cached_pages(&query);
+      self.view.track_table_index = cursor.min(self.track_table.tracks.len().saturating_sub(1));
       return;
     }
 
@@ -591,8 +595,9 @@ impl App {
   }
 
   pub(crate) fn try_search_saved_tracks_from_cached_pages(&mut self, query: &str) -> bool {
+    // Searches what is loaded so far; later pages re-run it (`set_saved_tracks_to_table_continuous`).
     if self.track_table.context != Some(TrackTableContext::SavedTracks)
-      || !self.library.saved_tracks.is_complete()
+      || self.library.saved_tracks.pages.is_empty()
     {
       return false;
     }
@@ -1592,21 +1597,46 @@ mod tests {
   }
 
   #[test]
-  fn saved_track_search_waits_for_the_whole_cache() {
+  fn saved_track_search_filters_the_pages_loaded_so_far() {
     let mut app = saved_track_search_app(&[(
       0,
       &["0000000000000000000001", "0000000000000000000002"],
       true,
     )]);
-    assert!(
-      !app.library.saved_tracks.is_complete(),
-      "a page still follows, so a match could hide below the cache"
+    assert!(!app.library.saved_tracks.is_complete());
+
+    assert!(app.try_search_saved_tracks_from_cached_pages("track 0-1"));
+
+    assert!(app.is_saved_track_filter_active());
+    assert_eq!(cached_track_names(&app), vec!["Track 0-1"]);
+  }
+
+  #[test]
+  fn a_late_liked_page_adds_its_matches_and_keeps_the_cursor() {
+    let mut app = saved_track_search_app(&[(
+      0,
+      &["0000000000000000000001", "0000000000000000000002"],
+      true,
+    )]);
+    assert!(app.try_search_saved_tracks_from_cached_pages("track"));
+    app.view.track_table_index = 1;
+
+    // The prefetch marks a page's ids liked before it upserts the page.
+    app
+      .liked_song_ids_set_mut()
+      .insert("0000000000000000000003".to_string());
+    app
+      .library
+      .saved_tracks
+      .upsert_page_by_offset(saved_track_page(2, &["0000000000000000000003"], false));
+    app.refresh_saved_tracks_table();
+
+    assert_eq!(
+      cached_track_names(&app),
+      vec!["Track 0-0", "Track 0-1", "Track 2-0"]
     );
-
-    assert!(!app.try_search_saved_tracks_from_cached_pages("track 0-1"));
-
-    assert!(!app.is_saved_track_filter_active());
-    assert_eq!(app.track_table.tracks.len(), 2, "the rows are untouched");
+    assert_eq!(app.view.track_table_index, 1);
+    assert!(app.is_saved_track_filter_active());
   }
 
   #[test]
