@@ -124,6 +124,16 @@ impl App {
     }
   }
 
+  /// Draw a new random order for Spotify's queue; only that queue can reshuffle.
+  pub(crate) fn reshuffle_queue(&mut self) {
+    if !self.spotify_queue_shown() {
+      self.set_status_message(self.strings().status.infra.queue_reshuffle_unavailable, 4);
+      return;
+    }
+    self.dispatch(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::Reshuffle));
+    self.set_status_message(self.strings().status.infra.queue_reshuffled, 3);
+  }
+
   /// Play a played row again, `position` counting the shown history oldest first.
   pub(crate) fn play_previous_queue_item(&mut self, uri: &str, position: usize) {
     if self
@@ -153,7 +163,7 @@ impl App {
         (uri, *position)
       }
       SpotifyQueueEdit::Move { uri, from, .. } => (uri, *from),
-      SpotifyQueueEdit::PlayPrevious { .. } => return false,
+      SpotifyQueueEdit::PlayPrevious { .. } | SpotifyQueueEdit::Reshuffle => return false,
     };
     if queue.queue.get(position).and_then(playable_uri) != Some(uri.as_str()) {
       return false;
@@ -174,7 +184,7 @@ impl App {
         queue.queue.insert(*to, item);
       }
       // Returned above: a played row is not in the upcoming list.
-      SpotifyQueueEdit::PlayPrevious { .. } => {}
+      SpotifyQueueEdit::PlayPrevious { .. } | SpotifyQueueEdit::Reshuffle => {}
     }
     self.dispatch(IoEvent::EditSpotifyQueue(edit));
     true
@@ -545,6 +555,25 @@ mod tests {
       }))
     ));
     assert!(app.native_queue.is_empty());
+  }
+
+  #[test]
+  fn reshuffle_asks_spotify_only_while_its_queue_is_shown() {
+    let (mut app, rx) = app_showing_spotify_queue();
+    app.reshuffle_queue();
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::Reshuffle))
+    ));
+
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.reshuffle_queue();
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+      app.status_message(),
+      Some(app.strings().status.infra.queue_reshuffle_unavailable)
+    );
   }
 
   #[test]

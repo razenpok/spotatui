@@ -3098,6 +3098,7 @@ impl PlaybackNetwork for Network {
         "me/player/queue/previous",
         vec![("uri", uri), ("position", position.to_string())],
       ),
+      SpotifyQueueEdit::Reshuffle => (Method::POST, "me/player/queue/reshuffle", Vec::new()),
     };
     match self
       .spotify_api_request_json(method, path, &query, None)

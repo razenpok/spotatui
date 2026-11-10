@@ -60,6 +60,8 @@ pub enum SpotifyQueueEdit {
     uri: String,
     position: usize,
   },
+  /// Draw a new random order for the context: shuffle off, then on.
+  Reshuffle,
 }
 
 // Most variants are constructed by TUI handlers, so a headless build counts

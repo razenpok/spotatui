@@ -20,6 +20,10 @@ pub fn handler(key: Key, app: &mut App) {
     k if common_key_events::high_event(k) => app.view.queue_selected_index = first_row(app),
     k if common_key_events::low_event(k) => app.view.queue_selected_index = last_row(app),
     k if k == app.user_config.keys.remove_from_queue => remove_selected(app),
+    Key::Char('s') => {
+      app.reshuffle_queue();
+      app.view.queue_selected_index = 0;
+    }
     Key::Enter => play_selected(app),
     _ => {}
   }

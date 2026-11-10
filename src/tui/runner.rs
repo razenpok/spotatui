@@ -1126,4 +1126,19 @@ mod tests {
     assert_eq!(names(&app), ["a", "b", "c"]);
     assert_eq!(app.view.queue_selected_index, 1);
   }
+
+  #[test]
+  fn s_on_the_queue_screen_reshuffles_spotifys_queue() {
+    let (mut app, rx) = crate::core::test_helpers::app_showing_spotify_queue(
+      &["0000000000000000000002", "0000000000000000000003"],
+      &[],
+    );
+    app.push_navigation_stack(RouteId::Queue, ActiveBlock::Queue);
+    app.view.queue_selected_index = 2;
+
+    dispatch_key(Key::Char('s'), &mut app);
+
+    assert!(rx.try_recv().is_ok());
+    assert_eq!(app.view.queue_selected_index, 0);
+  }
 }

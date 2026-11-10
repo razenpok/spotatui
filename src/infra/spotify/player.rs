@@ -696,6 +696,23 @@ pub async fn shuffle(session: &SpotifySession, query: &[(&str, String)]) -> anyh
   .await
 }
 
+/// A new random order for the playing context: Spotify draws one each time
+/// shuffle turns on.
+pub async fn reshuffle(
+  session: &SpotifySession,
+  query: &[(&str, String)],
+) -> anyhow::Result<Value> {
+  for value in [false, true] {
+    command(
+      session,
+      query,
+      json!({ "endpoint": "set_shuffling_context", "value": value }),
+    )
+    .await?;
+  }
+  Ok(Value::Null)
+}
+
 /// The repeat-context and repeat-track flags for a Web API repeat state.
 fn repeat_flags(state: Option<&str>) -> (bool, bool) {
   match state {
