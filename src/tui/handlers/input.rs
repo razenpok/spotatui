@@ -9,6 +9,44 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 // Handle event when the search input block is active
 pub fn handler(key: Key, app: &mut App) {
+  let before = app.view.input.clone();
+  edit(key, app);
+  if app.view.input != before {
+    filter_track_table_as_typed(app);
+  }
+}
+
+/// Filter the open playlist or Liked Songs from its cached pages on each edit.
+/// Only the cache answers here; Enter still walks Spotify when it is incomplete.
+fn filter_track_table_as_typed(app: &mut App) {
+  let context = app.view.input_context;
+  let query = app.view.input.iter().collect::<String>().trim().to_string();
+  match context {
+    InputContext::PlaylistTrackSearch if query.is_empty() => {
+      if app.is_playlist_track_filter_active() {
+        app.clear_playlist_track_filter();
+      }
+    }
+    InputContext::PlaylistTrackSearch => {
+      if let Some(playlist_id) = app.current_playlist_track_table_id() {
+        app.try_search_playlist_tracks_from_cached_pages(&playlist_id, &query);
+      }
+    }
+    InputContext::SavedTrackSearch if query.is_empty() => {
+      if app.is_saved_track_filter_active() {
+        app.clear_saved_track_filter();
+      }
+    }
+    InputContext::SavedTrackSearch => {
+      app.try_search_saved_tracks_from_cached_pages(&query);
+    }
+    InputContext::GlobalSearch => return,
+  }
+  // Clearing a filter resets the context; the user is still typing.
+  app.view.input_context = context;
+}
+
+fn edit(key: Key, app: &mut App) {
   match key {
     Key::Ctrl('k') => {
       app
@@ -436,6 +474,86 @@ mod tests {
 
     assert!(app.active_playlist_track_filter.is_none());
     assert!(rx.try_recv().is_err());
+  }
+
+  fn type_str(app: &mut App, text: &str) {
+    for c in text.chars() {
+      handler(Key::Char(c), app);
+    }
+  }
+
+  fn table_names(app: &App) -> Vec<&str> {
+    app
+      .track_table
+      .tracks
+      .iter()
+      .map(|track| track.name.as_str())
+      .collect()
+  }
+
+  #[test]
+  fn playlist_search_filters_the_cached_rows_as_you_type() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
+    let playlist_id = PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
+      .unwrap()
+      .into_static();
+    let items: Vec<_> = [
+      ("0000000000000000000001", "Bohemian"),
+      ("0000000000000000000002", "Bicycle"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(position, (id, name))| {
+      (
+        position as u32,
+        crate::core::plugin_api::PlayableInfo::Track(TrackInfo::from(&full_track(id, name))),
+      )
+    })
+    .collect();
+    app.reset_playlist_tracks_view(
+      playlist_id,
+      crate::core::app::TrackTableContext::MyPlaylists,
+    );
+    app.playlist_track_pages.upsert_page_by_offset(Paged {
+      items,
+      limit: 2,
+      next: None,
+      offset: 0,
+      previous: None,
+      total: 2,
+    });
+    app.set_playlist_tracks_to_table_continuous();
+    app.view.input_context = InputContext::PlaylistTrackSearch;
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+
+    type_str(&mut app, "bo");
+    assert_eq!(table_names(&app), vec!["Bohemian"]);
+    assert_eq!(app.view.input_context, InputContext::PlaylistTrackSearch);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+
+    handler(Key::Backspace, &mut app);
+    assert_eq!(table_names(&app), vec!["Bohemian", "Bicycle"]);
+
+    handler(Key::Backspace, &mut app);
+    assert!(!app.is_playlist_track_filter_active());
+    assert_eq!(table_names(&app), vec!["Bohemian", "Bicycle"]);
+    assert_eq!(app.view.input_context, InputContext::PlaylistTrackSearch);
+  }
+
+  #[test]
+  fn saved_track_search_filters_as_you_type() {
+    let (mut app, _rx) =
+      app_with_liked_songs_cache(&["0000000000000000000001", "0000000000000000000002"]);
+    app.view.input_context = InputContext::SavedTrackSearch;
+
+    type_str(&mut app, "track 1");
+    assert_eq!(table_names(&app), vec!["Track 1"]);
+
+    handler(Key::Ctrl('l'), &mut app);
+    assert!(!app.is_saved_track_filter_active());
+    assert_eq!(app.track_table.tracks.len(), 2);
+    assert_eq!(app.view.input_context, InputContext::SavedTrackSearch);
   }
 
   /// A Liked Songs table over a one-page cache whose ids are all liked, which
