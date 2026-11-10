@@ -27,7 +27,7 @@ use rspotify::prelude::Id;
 use unicode_width::UnicodeWidthStr;
 
 use super::util::{
-  create_artist_string, display_track_progress, get_color, get_track_progress_percentage,
+  create_artist_string, display_track_progress, get_color, get_track_progress_ratio,
 };
 
 const PLAYBAR_CONTROLS: [PlaybarControl; 8] = [
@@ -1254,7 +1254,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
   // math (division by zero); render a full bar with elapsed time instead.
   let (perc, song_progress_label) = if view.live {
     (
-      100,
+      1.0,
       app
         .strings()
         .screens
@@ -1263,7 +1263,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
   } else {
     let duration_std = std::time::Duration::from_millis(view.duration_ms);
     (
-      get_track_progress_percentage(view.position_ms, duration_std),
+      get_track_progress_ratio(view.position_ms, duration_std),
       display_track_progress(view.position_ms, duration_std),
     )
   };
@@ -1283,7 +1283,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
         .fg(app.user_config.theme.playbar_background.into())
         .add_modifier(modifier),
     )
-    .ratio(perc as f64 / 100.0)
+    .ratio(perc)
     .filled_symbol(app.user_config.behavior.gauge_filled_icon.as_str())
     .unfilled_symbol(app.user_config.behavior.gauge_unfilled_icon.as_str())
     .label(Span::styled(
@@ -1615,7 +1615,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       };
 
       let duration_std = std::time::Duration::from_millis(display_duration_ms);
-      let perc = get_track_progress_percentage(progress_ms, duration_std);
+      let perc = get_track_progress_ratio(progress_ms, duration_std);
 
       // The loud-failure guard: a frontend that stops driving the tick would
       // otherwise freeze this label at its last value indefinitely.
@@ -1640,7 +1640,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
             .fg(app.user_config.theme.playbar_background.into())
             .add_modifier(modifier),
         )
-        .ratio(perc as f64 / 100.0)
+        .ratio(perc)
         .filled_symbol(app.user_config.behavior.gauge_filled_icon.as_str())
         .unfilled_symbol(app.user_config.behavior.gauge_unfilled_icon.as_str())
         .label(Span::styled(

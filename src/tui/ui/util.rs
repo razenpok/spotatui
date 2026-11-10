@@ -203,12 +203,10 @@ pub fn release_year(date: Option<&str>) -> Option<&str> {
   (year.bytes().all(|b| b.is_ascii_digit()) && year != "0000").then_some(year)
 }
 
-// Ensure track progress percentage is between 0 and 100 inclusive
-pub fn get_track_progress_percentage(song_progress_ms: u128, track_duration: Duration) -> u16 {
-  let min_perc = 0_f64;
+// Unrounded, so a wide gauge fills one cell at a time; between 0 and 1 inclusive.
+pub fn get_track_progress_ratio(song_progress_ms: u128, track_duration: Duration) -> f64 {
   let track_progress = std::cmp::min(song_progress_ms, track_duration.as_millis());
-  let track_perc = (track_progress as f64 / track_duration.as_millis() as f64) * 100_f64;
-  min_perc.max(track_perc) as u16
+  0_f64.max(track_progress as f64 / track_duration.as_millis() as f64)
 }
 
 // Make better use of space on small terminals
@@ -290,19 +288,16 @@ mod tests {
   }
 
   #[test]
-  fn get_track_progress_percentage_test() {
+  fn get_track_progress_ratio_test() {
     let track_length = Duration::from_millis(60 * 1000);
-    assert_eq!(get_track_progress_percentage(0, track_length), 0);
-    assert_eq!(
-      get_track_progress_percentage((60 * 1000) / 2, track_length),
-      50
-    );
+    assert_eq!(get_track_progress_ratio(0, track_length), 0.0);
+    assert_eq!(get_track_progress_ratio((60 * 1000) / 2, track_length), 0.5);
+    // Not rounded to whole percents, which made a wide gauge jump several cells.
+    assert_eq!(get_track_progress_ratio(300, track_length), 0.005);
+    assert_eq!(get_track_progress_ratio(0, Duration::ZERO), 0.0);
 
-    // If progress is somehow higher than total duration, 100 should be max
-    assert_eq!(
-      get_track_progress_percentage(60 * 1000 * 2, track_length),
-      100
-    );
+    // If progress is somehow higher than total duration, 1 should be max
+    assert_eq!(get_track_progress_ratio(60 * 1000 * 2, track_length), 1.0);
   }
 
   #[test]
