@@ -375,6 +375,9 @@ pub async fn start_ui(
 
       handlers::show_main_for_new_screen(&mut app, route_depth);
       route_depth = app.navigation_depth();
+      let playing_id = crate::infra::media_metadata::tracking_playback_snapshot(&app)
+        .and_then(|snapshot| snapshot.item_id);
+      follow_playing_track(&mut app, playing_id);
 
       let active_block = app.get_current_route().active_block;
 
@@ -483,6 +486,36 @@ pub async fn start_ui(
     _terminal: terminal,
     keyboard_enhancement_enabled,
   })
+}
+
+/// Move the track-table cursor to the playing row once per track and table, and
+/// have the next draw scroll it toward the middle. Moving away keeps until the next track.
+fn follow_playing_track(app: &mut App, playing_id: Option<String>) {
+  use rspotify::prelude::Id;
+  let Some(playing_id) = playing_id else {
+    return;
+  };
+  let key = format!(
+    "{:?}|{:?}|{playing_id}",
+    app.track_table.context,
+    app
+      .current_playlist_track_table_id()
+      .map(|id| id.id().to_string()),
+  );
+  if app.view.followed_playing_track.as_deref() == Some(key.as_str()) {
+    return;
+  }
+  let Some(index) = app
+    .track_table
+    .tracks
+    .iter()
+    .position(|track| track.id.as_deref() == Some(playing_id.as_str()))
+  else {
+    return;
+  };
+  app.view.track_table_index = index;
+  app.view.track_table_center_pending.set(true);
+  app.view.followed_playing_track = Some(key);
 }
 
 #[cfg(test)]
@@ -1023,5 +1056,37 @@ mod tests {
     dispatch_key(Key::Char('q'), &mut app);
 
     assert_ne!(app.get_current_route().id, RouteId::Friends);
+  }
+
+  #[test]
+  fn the_cursor_follows_the_playing_track_once_per_track() {
+    let mut app = app();
+    let tracks = [
+      "0000000000000000000001",
+      "0000000000000000000002",
+      "0000000000000000000003",
+    ]
+    .iter()
+    .map(|id| {
+      crate::core::plugin_api::TrackInfo::from(&crate::core::test_helpers::full_track(id, id))
+    })
+    .collect();
+    app.set_track_table(tracks, TrackTableContext::SavedTracks);
+
+    follow_playing_track(&mut app, Some("0000000000000000000003".to_string()));
+    assert_eq!(app.view.track_table_index, 2);
+    assert!(app.view.track_table_center_pending.get());
+
+    // The user moves away; the same track does not pull the cursor back.
+    app.view.track_table_index = 0;
+    follow_playing_track(&mut app, Some("0000000000000000000003".to_string()));
+    assert_eq!(app.view.track_table_index, 0);
+
+    follow_playing_track(&mut app, Some("0000000000000000000002".to_string()));
+    assert_eq!(app.view.track_table_index, 1);
+
+    // A track outside the table leaves the cursor alone.
+    follow_playing_track(&mut app, Some("0000000000000000000009".to_string()));
+    assert_eq!(app.view.track_table_index, 1);
   }
 }

@@ -75,6 +75,10 @@ pub struct ViewState {
   /// can move inside the visible window without dragging the view; updated
   /// during draw, hence `Cell`.
   pub track_table_scroll_offset: Cell<usize>,
+  /// The table and playing track the cursor last jumped to, so it jumps once per track.
+  pub followed_playing_track: Option<String>,
+  /// Set when the cursor jumped to the playing row; the next draw scrolls it toward the middle.
+  pub track_table_center_pending: Cell<bool>,
   /// The sidebar row the cursor is on, by identity.
   pub library_selected: LibraryTarget,
   /// The row under the cursor in the Recently Played table.

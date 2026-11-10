@@ -524,6 +524,15 @@ pub fn draw_song_table(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     current_route.hovered_block == ActiveBlock::TrackTable,
   );
 
+  if app.view.track_table_center_pending.replace(false) {
+    let rows = table_visible_rows(app, layout_chunk);
+    let max_offset = app.track_table.tracks.len().saturating_sub(rows);
+    let offset = app.view.track_table_index.saturating_sub(rows / 2);
+    app
+      .view
+      .track_table_scroll_offset
+      .set(offset.min(max_offset));
+  }
   let (offset, visible) = visible_window_anchored(
     app,
     layout_chunk,
