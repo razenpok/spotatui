@@ -1,6 +1,7 @@
 use super::common_key_events;
 use crate::core::action::Action;
 use crate::core::app::App;
+use crate::core::input::Arrow;
 use crate::tui::event::Key;
 
 /// The Queue screen is a header row ("Now playing", index 0, non-actionable)
@@ -11,10 +12,10 @@ pub fn handler(key: Key, app: &mut App) {
   match key {
     k if common_key_events::down_event(k, &app.user_config.keys) => move_selection(1, app),
     k if common_key_events::up_event(k, &app.user_config.keys) => move_selection(-1, app),
-    // Shift+J / Shift+K reorder the selected item (hardcoded per design, not
-    // rebindable). J moves it down, K moves it up.
-    Key::Char('J') => reorder(1, app),
-    Key::Char('K') => reorder(-1, app),
+    // Shift+J / Shift+K or Alt+Down / Alt+Up reorder the selected item
+    // (hardcoded per design, not rebindable).
+    Key::Char('J') | Key::AltArrow(Arrow::Down) => reorder(1, app),
+    Key::Char('K') | Key::AltArrow(Arrow::Up) => reorder(-1, app),
     // Row 0 is the now-playing header, so the rows run 0..row_count.
     k if common_key_events::high_event(k) => app.view.queue_selected_index = 0,
     k if common_key_events::low_event(k) => {
