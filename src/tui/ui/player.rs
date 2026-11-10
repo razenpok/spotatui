@@ -732,7 +732,7 @@ pub(crate) fn playbar_progress_line(app: &App, playbar_area: Rect) -> Option<Pla
 }
 
 /// A braille gauge icon holds two dot columns per cell, so `LineGauge` steps two dots at a
-/// time; light the left column of the next cell once progress passes its middle.
+/// time; past the middle of the next cell, fill its left column and keep the outline dots.
 fn draw_gauge_half_cell(
   buf: &mut ratatui::buffer::Buffer,
   area: Rect,
@@ -740,7 +740,9 @@ fn draw_gauge_half_cell(
   ratio: f64,
   app: &App,
 ) {
-  let Some(half) = braille_left_column(&app.user_config.behavior.gauge_filled_icon) else {
+  let behavior = &app.user_config.behavior;
+  let Some(half) = braille_half_cell(&behavior.gauge_filled_icon, &behavior.gauge_unfilled_icon)
+  else {
     return;
   };
   // LineGauge's own geometry: the line starts one column after the label.
@@ -760,14 +762,19 @@ fn draw_gauge_half_cell(
   }
 }
 
-/// The left dot column (dots 1, 2, 3, 7) of a single braille `icon`.
-fn braille_left_column(icon: &str) -> Option<char> {
-  let mut chars = icon.chars();
-  let (Some(c), None) = (chars.next(), chars.next()) else {
-    return None;
+/// The left dot column (dots 1, 2, 3, 7) of braille `filled` beside the right one of
+/// `unfilled`, which stays empty when `unfilled` is not braille.
+fn braille_half_cell(filled: &str, unfilled: &str) -> Option<char> {
+  let dots = |icon: &str| {
+    let mut chars = icon.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+      return None;
+    };
+    u32::from(c).checked_sub(0x2800).filter(|d| *d <= 0xFF)
   };
-  let dots = u32::from(c).checked_sub(0x2800).filter(|d| *d <= 0xFF)?;
-  char::from_u32(0x2800 | (dots & 0x47))
+  let left = dots(filled)? & 0x47;
+  let right = dots(unfilled).unwrap_or(0) & 0xB8;
+  char::from_u32(0x2800 | left | right)
 }
 
 fn render_playbar_template(app: &App, source: bool, values: &[&str]) -> String {
@@ -2075,17 +2082,19 @@ mod tests {
 
   #[test]
   fn a_braille_gauge_lights_half_a_cell_past_its_middle() {
-    assert_eq!(braille_left_column("⣿"), Some('⡇'));
-    assert_eq!(braille_left_column("━"), None);
-    assert_eq!(braille_left_column("⣿⣿"), None);
+    assert_eq!(braille_half_cell("⣿", "⣉"), Some('⣏'));
+    assert_eq!(braille_half_cell("⣿", "━"), Some('⡇'));
+    assert_eq!(braille_half_cell("━", "⣉"), None);
+    assert_eq!(braille_half_cell("⣿⣿", "⣉"), None);
 
     let mut app = App::default();
     app.user_config.behavior.gauge_filled_icon = "⣿".to_string();
+    app.user_config.behavior.gauge_unfilled_icon = "⣉".to_string();
     // "ab" plus the gap leaves 10 cells from column 3.
     let area = Rect::new(0, 0, 13, 1);
     let mut buf = ratatui::buffer::Buffer::empty(area);
     draw_gauge_half_cell(&mut buf, area, "ab", 0.35, &app);
-    assert_eq!(buf[(6, 0)].symbol(), "⡇");
+    assert_eq!(buf[(6, 0)].symbol(), "⣏");
     let mut buf = ratatui::buffer::Buffer::empty(area);
     draw_gauge_half_cell(&mut buf, area, "ab", 0.32, &app);
     assert_eq!(buf[(6, 0)].symbol(), " ");
