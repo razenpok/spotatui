@@ -1326,7 +1326,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
     )
     .unfilled_style(
       Style::default()
-        .fg(app.user_config.theme.playbar_background.into())
+        .fg(app.user_config.theme.playbar_progress.into())
         .add_modifier(modifier),
     )
     .ratio(perc)
@@ -1690,7 +1690,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
         )
         .unfilled_style(
           Style::default()
-            .fg(app.user_config.theme.playbar_background.into())
+            .fg(app.user_config.theme.playbar_progress.into())
             .add_modifier(modifier),
         )
         .ratio(perc)
