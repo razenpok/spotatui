@@ -2375,6 +2375,7 @@ mod data_read_tests {
     engine.process_data_requests_for_test(&mut app, now);
 
     app.queue = Some(crate::core::app::QueueState {
+      previous: Vec::new(),
       currently_playing: Some(crate::core::plugin_api::PlayableInfo::Track(track(
         "uri:now",
         "Now Playing",

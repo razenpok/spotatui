@@ -6,6 +6,8 @@ use super::*;
 pub struct QueueState {
   pub currently_playing: Option<PlayableInfo>,
   pub queue: Vec<PlayableInfo>,
+  /// The latest played items, oldest first (Spotify's own queue only).
+  pub previous: Vec<PlayableInfo>,
 }
 
 fn playable_uri(item: &PlayableInfo) -> Option<&str> {
@@ -109,6 +111,37 @@ impl App {
     self.native_queue.iter().map(|t| t.uri.clone()).collect()
   }
 
+  /// The URI of each played row the queue screen lists above "Now playing",
+  /// oldest first. Only Spotify's own queue keeps a history.
+  pub fn shown_previous_uris(&self) -> Vec<Option<String>> {
+    match self.queue.as_ref() {
+      Some(queue) if self.spotify_queue_shown() => queue
+        .previous
+        .iter()
+        .map(|item| playable_uri(item).map(str::to_owned))
+        .collect(),
+      _ => Vec::new(),
+    }
+  }
+
+  /// Play a played row again, `position` counting the shown history oldest first.
+  pub(crate) fn play_previous_queue_item(&mut self, uri: &str, position: usize) {
+    if self
+      .shown_previous_uris()
+      .get(position)
+      .cloned()
+      .flatten()
+      .as_deref()
+      != Some(uri)
+    {
+      return;
+    }
+    self.dispatch(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::PlayPrevious {
+      uri: uri.to_owned(),
+      position,
+    }));
+  }
+
   /// Apply `edit` to Spotify's queue and to the shown copy at once: the screen
   /// fetches Spotify's queue only when it opens. False when the row moved on.
   fn edit_spotify_queue(&mut self, edit: SpotifyQueueEdit) -> bool {
@@ -120,6 +153,7 @@ impl App {
         (uri, *position)
       }
       SpotifyQueueEdit::Move { uri, from, .. } => (uri, *from),
+      SpotifyQueueEdit::PlayPrevious { .. } => return false,
     };
     if queue.queue.get(position).and_then(playable_uri) != Some(uri.as_str()) {
       return false;
@@ -139,6 +173,8 @@ impl App {
         let item = queue.queue.remove(*from);
         queue.queue.insert(*to, item);
       }
+      // Returned above: a played row is not in the upcoming list.
+      SpotifyQueueEdit::PlayPrevious { .. } => {}
     }
     self.dispatch(IoEvent::EditSpotifyQueue(edit));
     true
@@ -446,6 +482,7 @@ mod tests {
     let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
     app.current_playback_context = Some(make_external_context());
     app.queue = Some(QueueState {
+      previous: Vec::new(),
       currently_playing: None,
       queue: ["a", "b", "c"]
         .iter()

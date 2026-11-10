@@ -55,6 +55,11 @@ pub enum SpotifyQueueEdit {
     from: usize,
     to: usize,
   },
+  /// Play a played row again; `position` counts the shown history, oldest first.
+  PlayPrevious {
+    uri: String,
+    position: usize,
+  },
 }
 
 // Most variants are constructed by TUI handlers, so a headless build counts

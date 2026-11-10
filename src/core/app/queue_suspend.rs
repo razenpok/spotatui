@@ -433,6 +433,7 @@ mod tests {
     let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
     app.current_playback_context = Some(context_playing("spotify:playlist:ctx123"));
     app.queue = Some(QueueState {
+      previous: Vec::new(),
       currently_playing: Some(PlayableInfo::Track(queue_track(
         Some("spotify:track:current"),
         "Current",

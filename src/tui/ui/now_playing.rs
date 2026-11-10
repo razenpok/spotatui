@@ -465,6 +465,7 @@ mod tests {
     app.native_queue = vec![queued_track("spotify:track:mine", "Mine")];
     let spotify = |uri: &str, name: &str| PlayableInfo::Track(queued_track(uri, name));
     app.queue = Some(QueueState {
+      previous: Vec::new(),
       currently_playing: Some(spotify("spotify:track:now", "Now")),
       queue: vec![
         spotify("spotify:track:a", "Next A"),

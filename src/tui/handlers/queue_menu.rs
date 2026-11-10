@@ -4,10 +4,11 @@ use crate::core::app::App;
 use crate::core::input::Arrow;
 use crate::tui::event::Key;
 
-/// The Queue screen is a header row ("Now playing", index 0, non-actionable)
-/// followed by one selectable row per shown queue item: the native queue, or
-/// Spotify's own while it is the one shown. Selection index `k` (k >= 1) maps
-/// to `shown_queue_uris()[k - 1]`.
+/// The Queue screen lists the played rows (Spotify's own queue only), the
+/// "Now playing" header and one row per upcoming item. The selection counts
+/// from the header: 0 is "Now playing" (non-actionable), `k > 0` maps to
+/// `shown_queue_uris()[k - 1]` and `k < 0` to the `k`-th played row above it,
+/// so it stays on the same row while the history above refreshes.
 pub fn handler(key: Key, app: &mut App) {
   match key {
     k if common_key_events::down_event(k, &app.user_config.keys) => move_selection(1, app),
@@ -16,11 +17,8 @@ pub fn handler(key: Key, app: &mut App) {
     // (hardcoded per design, not rebindable).
     Key::Char('J') | Key::AltArrow(Arrow::Down) => reorder(1, app),
     Key::Char('K') | Key::AltArrow(Arrow::Up) => reorder(-1, app),
-    // Row 0 is the now-playing header, so the rows run 0..row_count.
-    k if common_key_events::high_event(k) => app.view.queue_selected_index = 0,
-    k if common_key_events::low_event(k) => {
-      app.view.queue_selected_index = row_count(app) - 1;
-    }
+    k if common_key_events::high_event(k) => app.view.queue_selected_index = first_row(app),
+    k if common_key_events::low_event(k) => app.view.queue_selected_index = last_row(app),
     k if k == app.user_config.keys.remove_from_queue => remove_selected(app),
     Key::Enter => play_selected(app),
     _ => {}
@@ -31,14 +29,26 @@ fn queue_item_uri(app: &App, position: usize) -> Option<String> {
   app.shown_queue_uris().get(position).cloned().flatten()
 }
 
-/// Jump to the selected queue row and move the selection to the new head.
-/// Row 0 (now playing) is non-actionable.
+/// The selected upcoming row's position, `None` on the header or a played row.
+fn upcoming_position(app: &App) -> Option<usize> {
+  usize::try_from(app.view.queue_selected_index - 1).ok()
+}
+
+/// Play the selected row: jump ahead to an upcoming one, or back to a played one.
 fn play_selected(app: &mut App) {
   let selected = app.view.queue_selected_index;
-  if selected == 0 {
+  if selected < 0 {
+    let previous = app.shown_previous_uris();
+    let position = previous.len() - selected.unsigned_abs();
+    if let Some(uri) = previous.get(position).cloned().flatten() {
+      app.play_previous_queue_item(&uri, position);
+      app.view.queue_selected_index = 0;
+    }
     return;
   }
-  let position = selected - 1;
+  let Some(position) = upcoming_position(app) else {
+    return;
+  };
   let Some(uri) = queue_item_uri(app, position) else {
     return;
   };
@@ -46,45 +56,39 @@ fn play_selected(app: &mut App) {
   app.view.queue_selected_index = 1;
 }
 
-/// Total selectable rows: the now-playing header plus every shown queue item.
-fn row_count(app: &App) -> usize {
-  1 + app.shown_queue_uris().len()
+fn first_row(app: &App) -> isize {
+  -(app.shown_previous_uris().len() as isize)
 }
 
-fn move_selection(delta: i32, app: &mut App) {
-  let max_index = row_count(app).saturating_sub(1);
-  let current = app.view.queue_selected_index.min(max_index);
-  app.view.queue_selected_index = match delta {
-    -1 => current.saturating_sub(1),
-    _ => (current + 1).min(max_index),
-  };
+fn last_row(app: &App) -> isize {
+  app.shown_queue_uris().len() as isize
+}
+
+fn move_selection(delta: isize, app: &mut App) {
+  let (first, last) = (first_row(app), last_row(app));
+  // A cursor past a shrunk queue moves from the last row, not from where it was.
+  let current = app.view.queue_selected_index.clamp(first, last);
+  app.view.queue_selected_index = (current + delta).clamp(first, last);
 }
 
 /// Remove the selected queue item and clamp the selection to the shortened list.
-/// Row 0 (now playing) is non-actionable.
+/// The header and the played rows are non-actionable.
 fn remove_selected(app: &mut App) {
-  let selected = app.view.queue_selected_index;
-  if selected == 0 {
+  let Some(position) = upcoming_position(app) else {
     return;
-  }
-  let position = selected - 1;
+  };
   if let Some(uri) = queue_item_uri(app, position) {
     app.apply(Action::RemoveFromQueue { uri, position });
-    let max_index = row_count(app).saturating_sub(1);
-    if app.view.queue_selected_index > max_index {
-      app.view.queue_selected_index = max_index;
-    }
+    app.view.queue_selected_index = app.view.queue_selected_index.min(last_row(app));
   }
 }
 
 /// Swap the selected item with its neighbor and move the selection with it, so
 /// the highlighted row keeps following the same item. No wrap at the ends.
-fn reorder(delta: i32, app: &mut App) {
-  let selected = app.view.queue_selected_index;
-  if selected == 0 {
+fn reorder(delta: isize, app: &mut App) {
+  let Some(idx) = upcoming_position(app) else {
     return;
-  }
-  let idx = selected - 1;
+  };
   let len = app.shown_queue_uris().len();
   let Some(uri) = queue_item_uri(app, idx) else {
     return;
@@ -96,7 +100,7 @@ fn reorder(delta: i32, app: &mut App) {
         from: idx,
         to: idx + 1,
       });
-      app.view.queue_selected_index = selected + 1;
+      app.view.queue_selected_index += 1;
     }
     -1 if idx > 0 => {
       app.apply(Action::MoveQueueItem {
@@ -104,7 +108,7 @@ fn reorder(delta: i32, app: &mut App) {
         from: idx,
         to: idx - 1,
       });
-      app.view.queue_selected_index = selected - 1;
+      app.view.queue_selected_index -= 1;
     }
     _ => {}
   }
@@ -169,6 +173,34 @@ mod tests {
     app.view.queue_selected_index = 20;
     handler(Key::Char('k'), &mut app);
     assert_eq!(app.view.queue_selected_index, 1);
+  }
+
+  #[test]
+  fn spotifys_played_rows_are_selectable_above_now_playing() {
+    let (mut app, rx) = crate::core::test_helpers::app_showing_spotify_queue(
+      &["0000000000000000000003"],
+      &["0000000000000000000001", "0000000000000000000002"],
+    );
+
+    for _ in 0..3 {
+      handler(Key::Up, &mut app);
+    }
+    assert_eq!(
+      app.view.queue_selected_index, -2,
+      "stops at the oldest played row"
+    );
+    handler(Key::Char('L'), &mut app);
+    assert_eq!(app.view.queue_selected_index, 1);
+    handler(Key::Char('H'), &mut app);
+    assert_eq!(app.view.queue_selected_index, -2);
+
+    // Remove and reorder leave a played row alone; Enter plays it again.
+    handler(app.user_config.keys.remove_from_queue, &mut app);
+    handler(Key::Char('J'), &mut app);
+    assert!(rx.try_recv().is_err());
+    handler(Key::Enter, &mut app);
+    assert!(rx.try_recv().is_ok());
+    assert_eq!(app.view.queue_selected_index, 0);
   }
 
   #[test]

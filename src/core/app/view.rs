@@ -57,7 +57,7 @@ pub struct ViewState {
   pub artists_list_index: usize,
   pub shows_list_index: usize,
   pub episode_list_index: usize,
-  pub queue_selected_index: usize,
+  pub queue_selected_index: isize,
   /// Cursor in the Local Files folder list.
   pub local_playlists_index: usize,
   /// Hold the last sidebar block the user was on.

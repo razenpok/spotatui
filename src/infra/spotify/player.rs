@@ -430,12 +430,25 @@ fn listed_next(state: &PlayerState) -> Vec<usize> {
     .next_tracks
     .iter()
     .enumerate()
-    .filter(|(_, track)| {
-      track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:episode:")
-    })
+    .filter(|(_, track)| is_listed(track))
     .map(|(index, _)| index)
     .take(QUEUE_LENGTH)
     .collect()
+}
+
+/// How many played tracks the queue lists before the current one.
+const HISTORY_LENGTH: usize = 5;
+
+fn is_listed(track: &ProvidedTrack) -> bool {
+  track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:episode:")
+}
+
+/// Indexes into `prev_tracks` of the played rows `queue` lists, oldest first.
+fn listed_prev(state: &PlayerState) -> Vec<usize> {
+  let listed: Vec<usize> = (0..state.prev_tracks.len())
+    .filter(|&index| is_listed(&state.prev_tracks[index]))
+    .collect();
+  listed[listed.len().saturating_sub(HISTORY_LENGTH)..].to_vec()
 }
 
 pub async fn queue(session: &SpotifySession) -> anyhow::Result<Value> {
@@ -445,9 +458,14 @@ pub async fn queue(session: &SpotifySession) -> anyhow::Result<Value> {
     .into_iter()
     .map(|index| state.next_tracks[index].uri.clone())
     .collect();
+  let played: Vec<String> = listed_prev(state)
+    .into_iter()
+    .map(|index| state.prev_tracks[index].uri.clone())
+    .collect();
   Ok(json!({
     "currently_playing": playable(session, &state.track.uri).await?,
     "queue": playables(session, &uris).await?,
+    "previously_played": playables(session, &played).await?,
   }))
 }
 
@@ -786,6 +804,49 @@ pub async fn skip_to_queued(
   .await
 }
 
+/// Play a listed played row again: its context from that track on.
+pub async fn play_previous(
+  session: &SpotifySession,
+  query: &[(&str, String)],
+) -> anyhow::Result<Value> {
+  let cluster = observer(session).await?.cluster();
+  let state = &cluster.player_state;
+  let uri =
+    query_value(query, "uri").ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "Missing uri"))?;
+  let track = listed_prev(state)
+    .get(listed_position(query, "position")?)
+    .map(|&index| &state.prev_tracks[index])
+    .filter(|track| track.uri == uri)
+    .ok_or_else(|| {
+      api_error(
+        StatusCode::CONFLICT,
+        "The queue changed; reopen it to see it again",
+      )
+    })?;
+  let context = &state.context_uri;
+  if context.is_empty() {
+    return Err(api_error(
+      StatusCode::CONFLICT,
+      "Nothing to go back to: no context is playing",
+    ));
+  }
+  command(
+    session,
+    query,
+    json!({
+      "endpoint": "play",
+      "context": { "uri": context, "url": format!("context://{context}"), "metadata": {} },
+      "play_origin": { "feature_identifier": "spotatui", "feature_version": env!("CARGO_PKG_VERSION") },
+      "options": {
+        "license": "premium",
+        "skip_to": { "track_uid": track.uid, "track_uri": track.uri },
+        "player_options_override": {},
+      },
+    }),
+  )
+  .await
+}
+
 pub enum QueueEdit {
   Remove,
   Move,
@@ -893,6 +954,14 @@ mod tests {
     };
 
     assert_eq!(listed_next(&state), [0, 2]);
+    state.prev_tracks = [
+      &state.next_tracks[..],
+      &state.next_tracks[..],
+      &state.next_tracks[..],
+    ]
+    .concat();
+    // Six listed played tracks: the five latest, oldest first.
+    assert_eq!(listed_prev(&state), [2, 3, 5, 6, 8]);
     assert_eq!(
       queued_index(&state, &query("spotify:track:b", "1"), "position").unwrap(),
       2

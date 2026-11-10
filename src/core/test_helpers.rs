@@ -239,6 +239,7 @@ pub fn play_elsewhere_with_queue(app: &mut App, queue: Vec<crate::core::plugin_a
   app.queue = Some(crate::core::app::QueueState {
     currently_playing: None,
     queue,
+    previous: Vec::new(),
   });
 }
 
@@ -373,4 +374,37 @@ impl crate::core::onboarding::Onboarding for ScriptedOnboarding {
       .ok_or_else(|| anyhow::anyhow!("script ran out of answers for prompt {prompt:?}"))?;
     Ok(confirm_answer(&answer))
   }
+}
+
+/// Spotify's own queue on an external device: `next` up next, `played` before
+/// the current track, oldest first. Ids are 22-character base62.
+#[cfg(feature = "tui")]
+pub fn app_showing_spotify_queue(
+  next: &[&str],
+  played: &[&str],
+) -> (
+  App,
+  std::sync::mpsc::Receiver<crate::infra::network::IoEvent>,
+) {
+  use crate::core::plugin_api::{PlayableInfo, TrackInfo};
+  let (tx, rx) = std::sync::mpsc::channel();
+  let mut app = App::new(
+    tx,
+    crate::core::user_config::UserConfig::new(),
+    Some(std::time::SystemTime::now()),
+  );
+  app.current_playback_context = Some(playing_with_art("0000000000000000000000", ""));
+  let items = |ids: &[&str]| -> Vec<PlayableInfo> {
+    ids
+      .iter()
+      .map(|id| PlayableInfo::Track(TrackInfo::from(&full_track(id, id))))
+      .collect()
+  };
+  app.queue = Some(crate::core::app::QueueState {
+    currently_playing: None,
+    queue: items(next),
+    previous: items(played),
+  });
+  assert!(app.spotify_queue_shown());
+  (app, rx)
 }

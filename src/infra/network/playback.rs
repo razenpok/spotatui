@@ -51,6 +51,15 @@ pub type StartPlaybackCarry = crate::core::app::StartPlaybackRequest;
 #[cfg(not(feature = "streaming"))]
 pub type StartPlaybackCarry = ();
 
+/// `GET me/player/queue` plus the played tracks the internal API adds.
+#[derive(serde::Deserialize)]
+struct QueueWithHistory {
+  #[serde(flatten)]
+  queue: CurrentUserQueue,
+  #[serde(default)]
+  previously_played: Vec<rspotify::model::PlayableItem>,
+}
+
 pub trait PlaybackNetwork {
   /// Refresh the cached state and return any read failure, including failures
   /// a background poll handles by showing a retry status.
@@ -3084,22 +3093,40 @@ impl PlaybackNetwork for Network {
           ("to", to.to_string()),
         ],
       ),
+      SpotifyQueueEdit::PlayPrevious { uri, position } => (
+        Method::POST,
+        "me/player/queue/previous",
+        vec![("uri", uri), ("position", position.to_string())],
+      ),
     };
-    if let Err(e) = self
+    match self
       .spotify_api_request_json(method, path, &query, None)
       .await
     {
-      let mut app = self.app.lock().await;
-      super::report_request_error(&mut app, anyhow!(e));
+      // Spotify pushes the edited queue a moment after it acknowledges the edit.
+      Ok(_) => {
+        let app = self.app.clone();
+        tokio::spawn(async move {
+          tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+          app.lock().await.dispatch_without_spinner(IoEvent::GetQueue);
+        });
+      }
+      Err(e) => {
+        let mut app = self.app.lock().await;
+        super::report_request_error(&mut app, anyhow!(e));
+      }
     }
   }
 
   async fn get_queue(&mut self) {
     match self
-      .spotify_get_typed::<CurrentUserQueue>("me/player/queue", &[])
+      .spotify_get_typed::<QueueWithHistory>("me/player/queue", &[])
       .await
     {
-      Ok(q) => {
+      Ok(QueueWithHistory {
+        queue: q,
+        previously_played,
+      }) => {
         use crate::core::app::QueueState;
         use crate::infra::network::mapping;
         let domain_queue = QueueState {
@@ -3108,6 +3135,10 @@ impl PlaybackNetwork for Network {
             .as_ref()
             .and_then(mapping::playable_info),
           queue: q.queue.iter().filter_map(mapping::playable_info).collect(),
+          previous: previously_played
+            .iter()
+            .filter_map(mapping::playable_info)
+            .collect(),
         };
         let mut app = self.app.lock().await;
         app.queue = Some(domain_queue);

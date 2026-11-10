@@ -511,6 +511,17 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|item| queue_item_line(item, app.strings()))
     })
     .unwrap_or_else(|| "—".to_string());
+  // Played rows above "Now playing", dimmed; the selection counts from the header.
+  let history: &[PlayableInfo] = match app.queue.as_ref() {
+    Some(queue) if app.spotify_queue_shown() => &queue.previous,
+    _ => &[],
+  };
+  let played_style = style
+    .fg(app.user_config.theme.inactive.into())
+    .add_modifier(Modifier::DIM);
+  for item in history {
+    items.push(ListItem::new(queue_item_line(item, app.strings())).style(played_style));
+  }
   items.push(
     ListItem::new(Line::from(vec![
       Span::styled(
@@ -565,9 +576,9 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
   }
 
   // Dimmed, non-selectable preview of what resumes once the queue drains. It is
-  // appended after the selectable queue rows; selection stays confined to
-  // those rows (see `row_count` in queue_menu.rs), so these extra rows never
-  // receive the highlight.
+  // appended after the selectable native-queue rows; selection stays confined to
+  // those rows (queue_menu.rs stops at the last upcoming row), so
+  // these extra rows never receive the highlight.
   let preview = context_preview_lines(app, 5);
   if !preview.is_empty() {
     let header_style = Style::default().fg(app.user_config.theme.hint.into());
@@ -591,7 +602,8 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
   let selected = if len == 0 {
     None
   } else {
-    Some(app.view.queue_selected_index.min(len.saturating_sub(1)))
+    let row = history.len() as isize + app.view.queue_selected_index;
+    Some((row.max(0) as usize).min(len.saturating_sub(1)))
   };
   state.select(selected);
   let list = List::new(items)
