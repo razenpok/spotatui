@@ -8,6 +8,13 @@ pub struct QueueState {
   pub queue: Vec<PlayableInfo>,
 }
 
+fn playable_uri(item: &PlayableInfo) -> Option<&str> {
+  match item {
+    PlayableInfo::Track(track) => track.uri.as_deref(),
+    PlayableInfo::Episode(episode) => episode.uri.as_deref(),
+  }
+}
+
 impl App {
   /// Add an item to the Spotify Web API queue of the active device.
   pub(crate) fn add_to_spotify_queue(&mut self, uri: String) {
@@ -81,6 +88,62 @@ impl App {
     true
   }
 
+  /// Whether the queue screen lists Spotify's own queue (an external Connect
+  /// device or Soloist) instead of the native queue, so its rows edit that.
+  pub fn spotify_queue_shown(&self) -> bool {
+    self.native_queue.is_empty() && self.spotify_external_device_active()
+  }
+
+  /// The URI of each upcoming row the queue screen lists, in order.
+  pub fn shown_queue_uris(&self) -> Vec<Option<String>> {
+    if self.spotify_queue_shown() {
+      let Some(queue) = self.queue.as_ref() else {
+        return Vec::new();
+      };
+      return queue
+        .queue
+        .iter()
+        .map(|item| playable_uri(item).map(str::to_owned))
+        .collect();
+    }
+    self.native_queue.iter().map(|t| t.uri.clone()).collect()
+  }
+
+  /// Apply `edit` to Spotify's queue and to the shown copy at once: the screen
+  /// fetches Spotify's queue only when it opens. False when the row moved on.
+  fn edit_spotify_queue(&mut self, edit: SpotifyQueueEdit) -> bool {
+    let Some(queue) = self.queue.as_mut() else {
+      return false;
+    };
+    let (uri, position) = match &edit {
+      SpotifyQueueEdit::SkipTo { uri, position } | SpotifyQueueEdit::Remove { uri, position } => {
+        (uri, *position)
+      }
+      SpotifyQueueEdit::Move { uri, from, .. } => (uri, *from),
+    };
+    if queue.queue.get(position).and_then(playable_uri) != Some(uri.as_str()) {
+      return false;
+    }
+    match &edit {
+      SpotifyQueueEdit::SkipTo { position, .. } => {
+        let mut skipped = queue.queue.drain(..=*position);
+        queue.currently_playing = skipped.next_back();
+      }
+      SpotifyQueueEdit::Remove { position, .. } => {
+        queue.queue.remove(*position);
+      }
+      SpotifyQueueEdit::Move { from, to, .. } => {
+        if *to >= queue.queue.len() {
+          return false;
+        }
+        let item = queue.queue.remove(*from);
+        queue.queue.insert(*to, item);
+      }
+    }
+    self.dispatch(IoEvent::EditSpotifyQueue(edit));
+    true
+  }
+
   /// The position while its URI still matches, else the first item with that
   /// URI (the queue can hold duplicates).
   fn queue_position_for(&self, uri: &str, position: usize) -> Option<usize> {
@@ -105,6 +168,13 @@ impl App {
       self.set_status_message(self.strings().status.app.music_cannot_queue, 4);
       return;
     }
+    if self.spotify_queue_shown() {
+      self.edit_spotify_queue(SpotifyQueueEdit::SkipTo {
+        uri: uri.to_owned(),
+        position,
+      });
+      return;
+    }
     let Some(skip) = self.queue_position_for(uri, position) else {
       return;
     };
@@ -126,6 +196,13 @@ impl App {
 
   /// Remove one native-queue item; a no-op when it is not in the queue.
   pub(crate) fn remove_queue_item(&mut self, uri: &str, position: usize) {
+    if self.spotify_queue_shown() {
+      self.edit_spotify_queue(SpotifyQueueEdit::Remove {
+        uri: uri.to_owned(),
+        position,
+      });
+      return;
+    }
     if let Some(idx) = self.queue_position_for(uri, position) {
       self.native_queue.remove(idx);
       #[cfg(feature = "ai-dj")]
@@ -135,6 +212,14 @@ impl App {
 
   /// Move one native-queue item to index `to`; a no-op when out of range.
   pub(crate) fn move_queue_item(&mut self, uri: &str, from: usize, to: usize) {
+    if self.spotify_queue_shown() {
+      self.edit_spotify_queue(SpotifyQueueEdit::Move {
+        uri: uri.to_owned(),
+        from,
+        to,
+      });
+      return;
+    }
     let Some(from) = self.queue_position_for(uri, from) else {
       return;
     };
@@ -354,6 +439,86 @@ impl App {
 mod tests {
   use super::*;
   use crate::core::app::test_support::*;
+
+  /// Spotify's queue on an external device, with tracks `a`, `b`, `c` up next.
+  fn app_showing_spotify_queue() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.current_playback_context = Some(make_external_context());
+    app.queue = Some(QueueState {
+      currently_playing: None,
+      queue: ["a", "b", "c"]
+        .iter()
+        .map(|id| PlayableInfo::Track(queue_track(Some(&format!("spotify:track:{id}")), id)))
+        .collect(),
+    });
+    assert!(app.spotify_queue_shown());
+    (app, rx)
+  }
+
+  fn shown_names(app: &App) -> Vec<String> {
+    app
+      .shown_queue_uris()
+      .into_iter()
+      .map(|uri| {
+        uri
+          .unwrap()
+          .trim_start_matches("spotify:track:")
+          .to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn queue_rows_edit_spotifys_queue_while_it_is_shown() {
+    let (mut app, rx) = app_showing_spotify_queue();
+
+    app.move_queue_item("spotify:track:a", 0, 1);
+    assert_eq!(shown_names(&app), ["b", "a", "c"]);
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::Move {
+        from: 0,
+        to: 1,
+        ..
+      }))
+    ));
+
+    app.remove_queue_item("spotify:track:c", 2);
+    assert_eq!(shown_names(&app), ["b", "a"]);
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::Remove {
+        position: 2,
+        ..
+      }))
+    ));
+
+    app.play_queue_item("spotify:track:a", 1);
+    assert!(shown_names(&app).is_empty());
+    assert!(matches!(
+      app.queue.as_ref().unwrap().currently_playing,
+      Some(PlayableInfo::Track(ref track)) if track.name == "a"
+    ));
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::EditSpotifyQueue(SpotifyQueueEdit::SkipTo {
+        position: 1,
+        ..
+      }))
+    ));
+    assert!(app.native_queue.is_empty());
+  }
+
+  #[test]
+  fn a_stale_spotify_queue_row_sends_nothing() {
+    let (mut app, rx) = app_showing_spotify_queue();
+
+    app.remove_queue_item("spotify:track:a", 1);
+
+    assert_eq!(shown_names(&app), ["a", "b", "c"]);
+    assert!(rx.try_recv().is_err());
+  }
 
   #[test]
   fn add_track_to_native_queue_pushes_normal_track() {

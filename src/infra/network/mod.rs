@@ -37,6 +37,26 @@ use self::search::SearchNetwork;
 use self::user::UserNetwork;
 use self::utils::UtilsNetwork;
 
+/// One edit of Spotify's queue, addressed by the row's position in the shown
+/// queue and checked against its URI so a stale row cannot hit another track.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpotifyQueueEdit {
+  /// Play the row now, skipping the rows before it.
+  SkipTo {
+    uri: String,
+    position: usize,
+  },
+  Remove {
+    uri: String,
+    position: usize,
+  },
+  Move {
+    uri: String,
+    from: usize,
+    to: usize,
+  },
+}
+
 // Most variants are constructed by TUI handlers, so a headless build counts
 // them as dead; every tui-enabled CI leg lints the enum in full. Never `cfg`
 // a variant out for this - a build leg missing a feature would then compile
@@ -137,6 +157,8 @@ pub enum IoEvent {
   /// Playable URI (track or episode) to enqueue.
   AddItemToQueue(String),
   GetQueue,
+  /// Edit Spotify's own queue (an external Connect device or Soloist).
+  EditSpotifyQueue(SpotifyQueueEdit),
   /// Advance the native cross-source queue: play the next queued item, or resume
   /// the suspended per-source context when the queue drains. Consumed by
   /// `infra::queue::dispatch::route_queue_event` (wired first in the pump); it
@@ -1071,6 +1093,9 @@ impl Network {
       }
       IoEvent::GetQueue => {
         self.get_queue().await;
+      }
+      IoEvent::EditSpotifyQueue(edit) => {
+        self.edit_spotify_queue(edit).await;
       }
       // Consumed by the queue router before it reaches the network; only lands
       // here if the router somehow let it through. No Spotify work to do.

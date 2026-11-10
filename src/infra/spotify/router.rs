@@ -55,6 +55,10 @@ enum Route {
   Volume,
   Transfer,
   AddToQueue,
+  // No Web API counterpart: Spotify's own clients send these Connect commands.
+  SkipToQueued,
+  RemoveQueued,
+  MoveQueued,
 }
 
 impl Route {
@@ -77,6 +81,9 @@ impl Route {
       ("PUT", ["me", "player", "volume"]) => Self::Volume,
       ("PUT", ["me", "player"]) => Self::Transfer,
       ("POST", ["me", "player", "queue"]) => Self::AddToQueue,
+      ("POST", ["me", "player", "queue", "skip"]) => Self::SkipToQueued,
+      ("DELETE", ["me", "player", "queue"]) => Self::RemoveQueued,
+      ("PUT", ["me", "player", "queue"]) => Self::MoveQueued,
       ("GET", ["tracks", track]) => Self::Track(id(track)),
       ("GET", ["tracks"]) => Self::Tracks,
       ("GET", ["tracks", track, "lyrics"]) => Self::TrackLyrics(id(track)),
@@ -229,6 +236,9 @@ async fn run(
     Route::Volume => player::volume(session, query).await,
     Route::Transfer => player::transfer(session, body).await,
     Route::AddToQueue => player::add_to_queue(session, query).await,
+    Route::SkipToQueued => player::skip_to_queued(session, query).await,
+    Route::RemoveQueued => player::edit_queue(session, query, player::QueueEdit::Remove).await,
+    Route::MoveQueued => player::edit_queue(session, query, player::QueueEdit::Move).await,
   }
 }
 pub(crate) fn localized_api_error(
@@ -339,6 +349,18 @@ mod tests {
     assert_eq!(Route::parse(&Method::GET, "me"), Some(Route::Me));
     assert_eq!(Route::parse(&Method::PUT, "me"), None);
     assert_eq!(Route::parse(&Method::GET, "me/unknown"), None);
+    assert_eq!(
+      Route::parse(&Method::POST, "me/player/queue/skip"),
+      Some(Route::SkipToQueued)
+    );
+    assert_eq!(
+      Route::parse(&Method::DELETE, "me/player/queue"),
+      Some(Route::RemoveQueued)
+    );
+    assert_eq!(
+      Route::parse(&Method::PUT, "me/player/queue"),
+      Some(Route::MoveQueued)
+    );
   }
 
   #[test]

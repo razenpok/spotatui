@@ -20,6 +20,7 @@ use librespot_protocol::connect::{
   PutStateRequest,
 };
 use librespot_protocol::devices::DeviceType;
+use librespot_protocol::player::{PlayerState, ProvidedTrack};
 use protobuf::{EnumOrUnknown, Message as _, MessageField};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
@@ -423,15 +424,26 @@ async fn wake_lan_device(
   Ok(())
 }
 
+/// Indexes into `next_tracks` of the upcoming rows `queue` lists, in order.
+fn listed_next(state: &PlayerState) -> Vec<usize> {
+  state
+    .next_tracks
+    .iter()
+    .enumerate()
+    .filter(|(_, track)| {
+      track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:episode:")
+    })
+    .map(|(index, _)| index)
+    .take(QUEUE_LENGTH)
+    .collect()
+}
+
 pub async fn queue(session: &SpotifySession) -> anyhow::Result<Value> {
   let cluster = observer(session).await?.cluster();
   let state = &cluster.player_state;
-  let uris: Vec<String> = state
-    .next_tracks
-    .iter()
-    .map(|track| track.uri.clone())
-    .filter(|uri| uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:"))
-    .take(QUEUE_LENGTH)
+  let uris: Vec<String> = listed_next(state)
+    .into_iter()
+    .map(|index| state.next_tracks[index].uri.clone())
     .collect();
   Ok(json!({
     "currently_playing": playable(session, &state.track.uri).await?,
@@ -724,6 +736,98 @@ pub async fn add_to_queue(
   .await
 }
 
+/// A connect-state track as the player commands carry it.
+fn provided_track_json(track: &ProvidedTrack) -> Value {
+  json!({
+    "uri": track.uri,
+    "uid": track.uid,
+    "metadata": track.metadata,
+    "provider": track.provider,
+  })
+}
+
+/// The `next_tracks` index of the listed row `key` names, refused when that row
+/// no longer holds `uri`: the queue moved on since the screen fetched it.
+fn queued_index(state: &PlayerState, query: &[(&str, String)], key: &str) -> anyhow::Result<usize> {
+  let uri =
+    query_value(query, "uri").ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "Missing uri"))?;
+  listed_next(state)
+    .get(listed_position(query, key)?)
+    .copied()
+    .filter(|&index| state.next_tracks[index].uri == uri)
+    .ok_or_else(|| {
+      api_error(
+        StatusCode::CONFLICT,
+        "The queue changed; reopen it to see it again",
+      )
+    })
+}
+
+fn listed_position(query: &[(&str, String)], key: &str) -> anyhow::Result<usize> {
+  query_value(query, key)
+    .and_then(|value| value.parse().ok())
+    .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("Missing {key}")))
+}
+
+/// Play a listed upcoming row now, skipping the rows before it.
+pub async fn skip_to_queued(
+  session: &SpotifySession,
+  query: &[(&str, String)],
+) -> anyhow::Result<Value> {
+  let cluster = observer(session).await?.cluster();
+  let state = &cluster.player_state;
+  let index = queued_index(state, query, "position")?;
+  let track = provided_track_json(&state.next_tracks[index]);
+  command(
+    session,
+    query,
+    json!({ "endpoint": "skip_next", "track": track }),
+  )
+  .await
+}
+
+pub enum QueueEdit {
+  Remove,
+  Move,
+}
+
+/// Remove or move one listed upcoming row by sending the edited queue back.
+pub async fn edit_queue(
+  session: &SpotifySession,
+  query: &[(&str, String)],
+  edit: QueueEdit,
+) -> anyhow::Result<Value> {
+  let cluster = observer(session).await?.cluster();
+  let state = &cluster.player_state;
+  let mut next: Vec<&ProvidedTrack> = state.next_tracks.iter().collect();
+  match edit {
+    QueueEdit::Remove => {
+      next.remove(queued_index(state, query, "position")?);
+    }
+    QueueEdit::Move => {
+      let from = queued_index(state, query, "from")?;
+      let to = *listed_next(state)
+        .get(listed_position(query, "to")?)
+        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "No such queue row"))?;
+      let track = next.remove(from);
+      next.insert(to, track);
+    }
+  }
+  let next_tracks: Vec<Value> = next.into_iter().map(provided_track_json).collect();
+  let prev_tracks: Vec<Value> = state.prev_tracks.iter().map(provided_track_json).collect();
+  command(
+    session,
+    query,
+    json!({
+      "endpoint": "set_queue",
+      "next_tracks": next_tracks,
+      "prev_tracks": prev_tracks,
+      "queue_revision": state.queue_revision,
+    }),
+  )
+  .await
+}
+
 /// The target device and the play flag of a `PUT me/player` body.
 fn transfer_target(body: Option<&Value>) -> anyhow::Result<(&str, bool)> {
   let to = body
@@ -775,6 +879,27 @@ pub async fn transfer(session: &SpotifySession, body: Option<&Value>) -> anyhow:
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn queued_rows_skip_unlisted_tracks_and_refuse_a_stale_uri() {
+    let mut state = PlayerState::new();
+    for uri in ["spotify:track:a", "spotify:delimiter", "spotify:track:b"] {
+      let mut track = ProvidedTrack::new();
+      track.uri = uri.to_string();
+      state.next_tracks.push(track);
+    }
+    let query = |uri: &str, position: &str| {
+      vec![("uri", uri.to_string()), ("position", position.to_string())]
+    };
+
+    assert_eq!(listed_next(&state), [0, 2]);
+    assert_eq!(
+      queued_index(&state, &query("spotify:track:b", "1"), "position").unwrap(),
+      2
+    );
+    assert!(queued_index(&state, &query("spotify:track:a", "1"), "position").is_err());
+    assert!(queued_index(&state, &query("spotify:track:a", "5"), "position").is_err());
+  }
 
   #[test]
   fn speaker_login_errors_keep_the_full_cause_chain_in_every_language() {

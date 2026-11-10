@@ -92,6 +92,7 @@ pub trait PlaybackNetwork {
   );
   #[allow(dead_code)]
   async fn add_item_to_queue(&mut self, item: PlayableId<'static>);
+  async fn edit_spotify_queue(&mut self, edit: super::SpotifyQueueEdit);
   async fn get_queue(&mut self);
   /// Fetch, decode and store the current track's cover art (off the `App` lock).
   #[cfg(feature = "art-decode")]
@@ -3058,6 +3059,38 @@ impl PlaybackNetwork for Network {
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, anyhow!(e));
       }
+    }
+  }
+
+  async fn edit_spotify_queue(&mut self, edit: super::SpotifyQueueEdit) {
+    use super::SpotifyQueueEdit;
+    let (method, path, query) = match edit {
+      SpotifyQueueEdit::SkipTo { uri, position } => (
+        Method::POST,
+        "me/player/queue/skip",
+        vec![("uri", uri), ("position", position.to_string())],
+      ),
+      SpotifyQueueEdit::Remove { uri, position } => (
+        Method::DELETE,
+        "me/player/queue",
+        vec![("uri", uri), ("position", position.to_string())],
+      ),
+      SpotifyQueueEdit::Move { uri, from, to } => (
+        Method::PUT,
+        "me/player/queue",
+        vec![
+          ("uri", uri),
+          ("from", from.to_string()),
+          ("to", to.to_string()),
+        ],
+      ),
+    };
+    if let Err(e) = self
+      .spotify_api_request_json(method, path, &query, None)
+      .await
+    {
+      let mut app = self.app.lock().await;
+      super::report_request_error(&mut app, anyhow!(e));
     }
   }
 

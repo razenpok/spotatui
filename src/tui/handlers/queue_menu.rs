@@ -4,9 +4,9 @@ use crate::core::app::App;
 use crate::tui::event::Key;
 
 /// The Queue screen is a header row ("Now playing", index 0, non-actionable)
-/// followed by one selectable row per native-queue item. Selection index `k`
-/// (k >= 1) maps to `native_queue[k - 1]`. For an external device with an empty
-/// native queue, the rows are the Spotify queue instead, and only the cursor moves.
+/// followed by one selectable row per shown queue item: the native queue, or
+/// Spotify's own while it is the one shown. Selection index `k` (k >= 1) maps
+/// to `shown_queue_uris()[k - 1]`.
 pub fn handler(key: Key, app: &mut App) {
   match key {
     k if common_key_events::down_event(k, &app.user_config.keys) => move_selection(1, app),
@@ -27,7 +27,7 @@ pub fn handler(key: Key, app: &mut App) {
 }
 
 fn queue_item_uri(app: &App, position: usize) -> Option<String> {
-  app.native_queue.get(position).and_then(|t| t.uri.clone())
+  app.shown_queue_uris().get(position).cloned().flatten()
 }
 
 /// Jump to the selected queue row and move the selection to the new head.
@@ -45,14 +45,9 @@ fn play_selected(app: &mut App) {
   app.view.queue_selected_index = 1;
 }
 
-/// Total selectable rows: the now-playing header plus every queue item, or the
-/// Spotify queue rows the screen shows for an external device.
+/// Total selectable rows: the now-playing header plus every shown queue item.
 fn row_count(app: &App) -> usize {
-  1 + if app.native_queue.is_empty() && app.spotify_external_device_active() {
-    app.queue.as_ref().map_or(0, |q| q.queue.len())
-  } else {
-    app.native_queue.len()
-  }
+  1 + app.shown_queue_uris().len()
 }
 
 fn move_selection(delta: i32, app: &mut App) {
@@ -89,7 +84,7 @@ fn reorder(delta: i32, app: &mut App) {
     return;
   }
   let idx = selected - 1;
-  let len = app.native_queue.len();
+  let len = app.shown_queue_uris().len();
   let Some(uri) = queue_item_uri(app, idx) else {
     return;
   };

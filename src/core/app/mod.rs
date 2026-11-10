@@ -24,7 +24,7 @@ use crate::infra::history::{RecapPeriod, StatsData, StreakSummary};
 use crate::infra::network::sync::{
   ControlMode, PartyRole, PartySession, PartyStatus, PlaybackAction,
 };
-use crate::infra::network::IoEvent;
+use crate::infra::network::{IoEvent, SpotifyQueueEdit};
 #[cfg(feature = "queue")]
 use crate::infra::queue::QueueNowPlaying;
 use anyhow::anyhow;
