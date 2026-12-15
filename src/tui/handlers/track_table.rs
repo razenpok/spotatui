@@ -303,10 +303,23 @@ fn on_enter(app: &mut App) {
       }
       TrackTableContext::SavedTracks => {
         if let Some((all_playable_ids, absolute_offset)) = saved_tracks_playback_request(app) {
-          app.apply(Action::PlayUris {
-            uris: all_playable_ids,
-            offset: Some(absolute_offset),
-          });
+          // Soloist plays a bare track list as one track and then its radio;
+          // the Liked Songs context plays on from the selected track.
+          let liked_songs = app
+            .user()
+            .as_ref()
+            .filter(|_| app.soloist_is_target())
+            .map(|user| format!("spotify:user:{}:collection", user.id));
+          match liked_songs {
+            Some(context) => app.apply(Action::PlayTrackInContext {
+              context,
+              track: all_playable_ids[absolute_offset].clone(),
+            }),
+            None => app.apply(Action::PlayUris {
+              uris: all_playable_ids,
+              offset: Some(absolute_offset),
+            }),
+          };
         }
       }
       TrackTableContext::AlbumSearch => {}

@@ -890,6 +890,21 @@ impl Network {
       IoEvent::GetCurrentSavedTracks(offset) => {
         self.get_current_user_saved_tracks(offset).await;
       }
+      // rspotify has no Liked Songs context type; the router passes this one to Soloist as is.
+      IoEvent::StartPlayback(Some(context_uri), uris, _)
+        if context_uri.ends_with(":collection") =>
+      {
+        let mut body = serde_json::json!({ "context_uri": context_uri });
+        if let Some(track) = uris.as_ref().and_then(|uris| uris.first()) {
+          body["offset"] = serde_json::json!({ "uri": track });
+        }
+        if let Err(e) = self
+          .spotify_api_request_json(reqwest::Method::PUT, "me/player/play", &[], Some(body))
+          .await
+        {
+          self.handle_error(e).await;
+        }
+      }
       IoEvent::StartPlayback(context_uri, uris, offset) => {
         let context = context_uri.as_deref().and_then(ids::play_context_id);
         let uris = uris.map(|v| ids::playable_ids(&v));

@@ -1121,6 +1121,19 @@ mod tests {
   }
 
   #[test]
+  fn soloist_plays_liked_songs_as_its_collection_context_from_the_track() {
+    let play = unwrap_play(play_command(
+      Some(&json!({
+        "context_uri": "spotify:user:me:collection",
+        "offset": { "uri": "spotify:track:b" },
+      })),
+      true,
+    ));
+    assert_eq!(play["context"]["uri"], "spotify:user:me:collection");
+    assert_eq!(play["options"]["skip_to"]["track_uri"], "spotify:track:b");
+  }
+
+  #[test]
   fn soloist_flat_uris_resolve_to_single_track_context() {
     let by_position = unwrap_play(play_command(
       Some(&json!({
